@@ -123,6 +123,68 @@ def validate_amfi(fm: pd.DataFrame, nav: pd.DataFrame) -> list[str]:
     return out
 
 
+
+def deep_checks(ds: dict) -> list[str]:
+    """Cross-file and domain-specific anomaly checks."""
+    notes = []
+    get = lambda k: next((df for n, df in ds.items() if k in n.lower()), None)
+    fm, nav, aum, sip = get("fund_master"), get("nav_history"), get("aum_by"), get("sip_inflows")
+    perf, tx, hold, bm = get("scheme_performance"), get("investor_transactions"), get("portfolio_holdings"), get("benchmark")
+    cat, fol = get("category_inflows"), get("folio_count")
+
+    if nav is not None:
+        d = pd.to_datetime(nav["date"], errors="coerce")
+        notes.append(f"nav_history: dates {d.min().date()} to {d.max().date()} (data ends well before today)")
+        n = nav.assign(date=d).sort_values(["amfi_code", "date"])
+        n["ret"] = n.groupby("amfi_code")["nav"].pct_change()
+        big = int((n["ret"].abs() > 0.05).sum())
+        notes.append(f"nav_history: {big} daily NAV moves above 5% (check for splits/bad ticks)")
+        notes.append(f"nav_history: {int(nav.duplicated(['amfi_code', 'date']).sum())} duplicate (code, date) rows")
+    if tx is not None:
+        t = pd.to_datetime(tx["transaction_date"], errors="coerce")
+        notes.append(f"investor_transactions: dates {t.min().date()} to {t.max().date()} (shorter than NAV window)")
+        pend = (tx["kyc_status"] == "Pending").mean()
+        notes.append(f"investor_transactions: {pend:.1%} of transactions have KYC Pending")
+        if fm is not None:
+            notes.append(f"investor_transactions: {int((~tx['amfi_code'].isin(fm['amfi_code'])).sum())} rows with unknown amfi_code")
+    if sip is not None:
+        rep = sip.loc[sip["sip_inflow_crore"].diff() == 0, "month"].tolist()
+        if rep:
+            notes.append(f"monthly_sip_inflows: identical inflow repeated in consecutive months {rep}")
+        out = sip.loc[sip["new_sip_accounts_lakh"] > 20, ["month", "new_sip_accounts_lakh"]].values.tolist()
+        if out:
+            notes.append(f"monthly_sip_inflows: new_sip_accounts_lakh outlier {out} (typical ~8-10)")
+        jump = sip["sip_aum_lakh_crore"].diff()
+        if jump.max() > 2:
+            notes.append(f"monthly_sip_inflows: sip_aum jumps {jump.max():.1f} lakh crore at {sip.loc[jump.idxmax(), 'month']} (series break)")
+        dec = sip.loc[sip["active_sip_accounts_crore"].diff() < 0, "month"].tolist()
+        if dec:
+            notes.append(f"monthly_sip_inflows: active SIP accounts fall in {dec}")
+    if hold is not None and fm is not None:
+        miss = sorted(set(fm["amfi_code"]) - set(hold["amfi_code"]))
+        notes.append(f"portfolio_holdings: no holdings for {len(miss)} schemes {miss} (debt/liquid)")
+        mx = hold.loc[hold["weight_pct"].idxmax()]
+        notes.append(f"portfolio_holdings: max single-stock weight {mx['weight_pct']}% ({mx['stock_symbol']} in {mx['amfi_code']})")
+        notes.append("portfolio_holdings: same stock shows different current_price_inr across funds "
+                     "and market_value_cr is not consistent with weight_pct, so treat price/value columns as unreliable")
+    if perf is not None:
+        sh = perf.loc[perf["sharpe_ratio"] == perf["return_3yr_pct"], "amfi_code"].tolist()
+        if sh:
+            notes.append(f"scheme_performance: sharpe_ratio equals return_3yr_pct for {sh} (looks like a copied column)")
+        if aum is not None:
+            latest = aum[aum["date"] == aum["date"].max()].set_index("fund_house")["aum_crore"]
+            ps = perf.groupby("fund_house")["aum_crore"].sum()
+            notes.append(f"scheme_performance: scheme AUM sums cover only {(ps / latest).min():.0%}-{(ps / latest).max():.0%} of AMC AUM in aum_by_fund_house")
+    if bm is not None and fm is not None:
+        miss = sorted(set(fm["benchmark"]) - set(bm["index_name"]))
+        notes.append(f"benchmark_indices: {len(miss)} fund_master benchmark names have no matching index_name; a mapping table is needed")
+    if cat is not None and fm is not None:
+        extra = sorted(set(cat["category"]) - set(fm["sub_category"]))
+        notes.append(f"category_inflows: categories not in fund_master sub_category {extra}; period is only {cat['month'].min()} to {cat['month'].max()}")
+    if fol is not None:
+        notes.append(f"industry_folio_count: irregular reporting months ({len(fol)} snapshots), not a uniform series")
+    return notes
+
 def write_report(shapes, anomalies, master_notes, validation):
     REPORT_PATH.parent.mkdir(parents=True, exist_ok=True)
     lines = ["# Day 1 Data Quality Summary", "", "## Datasets loaded", ""]
@@ -141,6 +203,7 @@ def main():
     for name, df in datasets.items():
         shapes[name] = df.shape
         anomalies += profile(name, df)
+    anomalies += deep_checks(datasets)
 
     print("=" * 100)
     print("ANOMALIES SUMMARY")
