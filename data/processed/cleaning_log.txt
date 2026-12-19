@@ -1,0 +1,42 @@
+[nav_history] source rows: 46000
+[nav_history] unparseable code/date dropped: 0
+[nav_history] invalid NAV (null / <= 0) set to missing: 0
+[nav_history] duplicate (amfi_code, date) removed: 0
+[nav_history] original rows kept: 46000; forward-filled calendar rows added: 18320; total: 64320
+[investor_transactions] source rows: 32778
+[investor_transactions] unparseable dates dropped: 0
+[investor_transactions] unmapped transaction_type dropped: 0 (values: [])
+[investor_transactions] amount_inr null / <= 0 dropped: 0
+[investor_transactions] kyc_status outside ['Pending', 'Rejected', 'Verified']: 0 (set to 'Unknown')
+[investor_transactions] exact duplicate rows removed: 0
+[investor_transactions] amfi_code not in NAV universe: 0
+[investor_transactions] weekend-dated transactions (kept, NAV forward-filled): 9231
+[investor_transactions] investors with >1 kyc_status across rows (kept, status is per-transaction): 1974
+[investor_transactions] cleaned rows: 32778
+[scheme_performance] source rows: 40
+[scheme_performance] return_1yr_pct: non-numeric -> NaN: 0
+[scheme_performance] return_3yr_pct: non-numeric -> NaN: 0
+[scheme_performance] return_5yr_pct: non-numeric -> NaN: 0
+[scheme_performance] benchmark_3yr_pct: non-numeric -> NaN: 0
+[scheme_performance] alpha: non-numeric -> NaN: 0
+[scheme_performance] beta: non-numeric -> NaN: 0
+[scheme_performance] sharpe_ratio: non-numeric -> NaN: 0
+[scheme_performance] sortino_ratio: non-numeric -> NaN: 0
+[scheme_performance] std_dev_ann_pct: non-numeric -> NaN: 0
+[scheme_performance] max_drawdown_pct: non-numeric -> NaN: 0
+[scheme_performance] aum_crore: non-numeric -> NaN: 0
+[scheme_performance] expense_ratio_pct: non-numeric -> NaN: 0
+[scheme_performance] morningstar_rating: non-numeric -> NaN: 0
+[scheme_performance] duplicate amfi_code removed: 0
+[scheme_performance] amfi_code not in NAV universe: 0
+[scheme_performance] flag expense_ratio_out_of_range: 0
+[scheme_performance] flag return_1yr_pct_zscore_gt_3: 0
+[scheme_performance] flag return_3yr_pct_zscore_gt_3: 0
+[scheme_performance] flag return_5yr_pct_zscore_gt_3: 0
+[scheme_performance] flag alpha_not_return_minus_benchmark: 0
+[scheme_performance] flag sharpe_equals_3yr_return_suspect: 3
+[scheme_performance] flag max_drawdown_positive: 0
+[scheme_performance] flag rating_out_of_range: 0
+[scheme_performance] flag aum_non_positive: 0
+[scheme_performance] flag category_label_inconsistent_index_vs_index_etf: 2
+[scheme_performance] cleaned rows: 40; rows with any flag: 5
