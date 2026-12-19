@@ -40,3 +40,44 @@
 [scheme_performance] flag aum_non_positive: 0
 [scheme_performance] flag category_label_inconsistent_index_vs_index_etf: 2
 [scheme_performance] cleaned rows: 40; rows with any flag: 5
+[monthly_sip_inflows] source rows: 48
+[monthly_sip_inflows] unparseable month dropped: 0
+[monthly_sip_inflows] sip_inflow_crore: non-numeric -> NaN (excluding blanks): 0
+[monthly_sip_inflows] active_sip_accounts_crore: non-numeric -> NaN (excluding blanks): 0
+[monthly_sip_inflows] new_sip_accounts_lakh: non-numeric -> NaN (excluding blanks): 0
+[monthly_sip_inflows] sip_aum_lakh_crore: non-numeric -> NaN (excluding blanks): 0
+[monthly_sip_inflows] yoy_growth_pct: non-numeric -> NaN (excluding blanks): 0
+[monthly_sip_inflows] duplicate months removed: 0
+[monthly_sip_inflows] non-positive core values: 0
+[monthly_sip_inflows] yoy_growth_pct differs from recomputed by >0.05pp: 0
+[monthly_sip_inflows] flag new_sip_accounts_outlier: 1
+[monthly_sip_inflows] flag sip_aum_mom_jump_gt_5pct_possible_series_break: 2
+[monthly_sip_inflows] flag sip_inflow_identical_to_prior_month: 3
+[monthly_sip_inflows] flag active_accounts_decreased: 2
+[monthly_sip_inflows] flag yoy_mismatch: 0
+[monthly_sip_inflows] cleaned rows: 48; rows with any flag: 7
+[industry_folio_count] source rows: 21
+[industry_folio_count] unparseable month dropped: 0
+[industry_folio_count] total_folios_crore: non-numeric -> NaN (excluding blanks): 0
+[industry_folio_count] equity_folios_crore: non-numeric -> NaN (excluding blanks): 0
+[industry_folio_count] debt_folios_crore: non-numeric -> NaN (excluding blanks): 0
+[industry_folio_count] hybrid_folios_crore: non-numeric -> NaN (excluding blanks): 0
+[industry_folio_count] others_folios_crore: non-numeric -> NaN (excluding blanks): 0
+[industry_folio_count] duplicate months removed: 0
+[industry_folio_count] non-positive values: 0
+[industry_folio_count] flag category_sum_differs_from_total: 0
+[industry_folio_count] flag total_folios_decreased: 1
+[industry_folio_count] snapshots are irregular (not monthly): gaps in months = [1, 2, 3] (kept as-is, no interpolation)
+[industry_folio_count] cleaned rows: 21; max |category sum - total|: 0.010 (rounding)
+[aum_by_fund_house] source rows: 90
+[aum_by_fund_house] unparseable dates dropped: 0
+[aum_by_fund_house] aum_lakh_crore: non-numeric -> NaN (excluding blanks): 0
+[aum_by_fund_house] aum_crore: non-numeric -> NaN (excluding blanks): 0
+[aum_by_fund_house] num_schemes: non-numeric -> NaN (excluding blanks): 0
+[aum_by_fund_house] duplicate (date, fund_house) removed: 0
+[aum_by_fund_house] non-positive AUM: 0
+[aum_by_fund_house] aum_crore != aum_lakh_crore * 1e5: 0
+[aum_by_fund_house] fund_house not in scheme_performance: 0
+[aum_by_fund_house] flag aum_unchanged_vs_prior_snapshot_possible_stale: 1
+[aum_by_fund_house] flag unit_mismatch: 0
+[aum_by_fund_house] cleaned rows: 90; snapshots: 9; fund houses: 10

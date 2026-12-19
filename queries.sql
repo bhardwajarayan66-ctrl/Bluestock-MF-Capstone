@@ -1,10 +1,10 @@
 -- Bluestock MF: analytical queries (SQLite). Each query starts with a "-- Qn:" header.
 
 -- Q1: Top 5 funds by AUM
-SELECT f.scheme_name, f.fund_house, f.category, a.aum_crore
-FROM fact_aum a
-JOIN dim_fund f ON f.amfi_code = a.amfi_code
-ORDER BY a.aum_crore DESC
+SELECT f.scheme_name, f.fund_house, f.category, p.aum_crore
+FROM fact_performance p
+JOIN dim_fund f ON f.amfi_code = p.amfi_code
+ORDER BY p.aum_crore DESC
 LIMIT 5;
 
 -- Q2: Average NAV per month for each fund (original NAV rows only, forward-filled days excluded)
@@ -57,24 +57,32 @@ SELECT f.scheme_name,
        ROUND(SUM(CASE WHEN t.transaction_type = 'Redemption' THEN -t.amount_inr ELSE t.amount_inr END) / 1e7, 2) AS net_flow_cr,
        ROUND(SUM(CASE WHEN t.transaction_type IN ('SIP','Lumpsum') THEN t.amount_inr ELSE 0 END) / 1e7, 2)    AS inflow_cr,
        ROUND(SUM(CASE WHEN t.transaction_type = 'Redemption' THEN t.amount_inr ELSE 0 END) / 1e7, 2)           AS outflow_cr,
-       a.aum_crore
+       p.aum_crore
 FROM fact_transactions t
-JOIN dim_fund f ON f.amfi_code = t.amfi_code
-JOIN fact_aum a ON a.amfi_code = t.amfi_code
-GROUP BY f.scheme_name, a.aum_crore
+JOIN dim_fund f         ON f.amfi_code = t.amfi_code
+JOIN fact_performance p ON p.amfi_code = t.amfi_code
+GROUP BY f.scheme_name, p.aum_crore
 ORDER BY net_flow_cr DESC;
 
--- Q7: Fund-house scorecard: schemes, total AUM, AUM-weighted 3Y return, average expense ratio
-SELECT f.fund_house,
-       COUNT(*)                                                   AS schemes,
-       SUM(a.aum_crore)                                           AS total_aum_cr,
-       ROUND(SUM(p.return_3yr_pct * a.aum_crore) / SUM(a.aum_crore), 2) AS aum_weighted_3y_return_pct,
-       ROUND(AVG(p.expense_ratio_pct), 2)                         AS avg_expense_ratio_pct
-FROM dim_fund f
-JOIN fact_aum a         ON a.amfi_code = f.amfi_code
-JOIN fact_performance p ON p.amfi_code = f.amfi_code
-GROUP BY f.fund_house
-ORDER BY total_aum_cr DESC;
+-- Q7: Fund-house AUM growth between first and last snapshot, with market share among the 10 houses
+WITH bounds AS (
+    SELECT MIN(date_key) AS d0, MAX(date_key) AS d1 FROM fact_aum
+),
+first_last AS (
+    SELECT s.fund_house, s.aum_crore AS aum_start, e.aum_crore AS aum_end
+    FROM bounds b
+    JOIN fact_aum s ON s.date_key = b.d0
+    JOIN fact_aum e ON e.date_key = b.d1 AND e.fund_house = s.fund_house
+)
+SELECT fund_house,
+       aum_start,
+       aum_end,
+       ROUND((aum_end - aum_start) * 100.0 / aum_start, 1)                              AS growth_pct,
+       ROUND(100.0 * aum_start / SUM(aum_start) OVER (), 1)                             AS share_start_pct,
+       ROUND(100.0 * aum_end   / SUM(aum_end)   OVER (), 1)                             AS share_end_pct,
+       ROUND(100.0 * aum_end / SUM(aum_end) OVER () - 100.0 * aum_start / SUM(aum_start) OVER (), 1) AS share_change_pp
+FROM first_last
+ORDER BY aum_end DESC;
 
 -- Q8: Pending-KYC share by state (share of transactions and of value)
 SELECT state,

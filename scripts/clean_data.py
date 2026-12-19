@@ -199,9 +199,124 @@ def clean_performance(nav: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
+# ------------------------------------------------- Industry-level files
+def _month_start(s: pd.Series) -> pd.Series:
+    return pd.to_datetime(s.astype(str).str.strip() + "-01", format="%Y-%m-%d", errors="coerce")
+
+
+def _to_num(df: pd.DataFrame, cols: list[str], tag: str) -> None:
+    for c in cols:
+        conv = pd.to_numeric(df[c].astype(str).str.replace(",", "").str.replace("%", ""), errors="coerce")
+        log(f"[{tag}] {c}: non-numeric -> NaN (excluding blanks): {int((conv.isna() & df[c].notna() & (df[c].astype(str).str.strip() != '')).sum())}")
+        df[c] = conv
+
+
+def _flag(flags: pd.Series, mask: pd.Series, reason: str, tag: str) -> pd.Series:
+    log(f"[{tag}] flag {reason}: {int(mask.sum())}")
+    return flags.where(~mask, flags + reason + ";")
+
+
+def clean_sip_inflows() -> pd.DataFrame:
+    tag = "monthly_sip_inflows"
+    df = pd.read_csv(RAW / "monthly_sip_inflows.csv", dtype=str).apply(lambda c: c.str.strip())
+    log(f"[{tag}] source rows: {len(df)}")
+    df["month_start"] = _month_start(df["month"])
+    log(f"[{tag}] unparseable month dropped: {int(df.month_start.isna().sum())}")
+    df = df[df.month_start.notna()]
+    num = ["sip_inflow_crore", "active_sip_accounts_crore", "new_sip_accounts_lakh", "sip_aum_lakh_crore", "yoy_growth_pct"]
+    _to_num(df, num, tag)
+    before = len(df)
+    df = df.sort_values("month_start").drop_duplicates("month", keep="last").reset_index(drop=True)
+    log(f"[{tag}] duplicate months removed: {before - len(df)}")
+    bad = (df[num[:4]] <= 0).any(axis=1)
+    log(f"[{tag}] non-positive core values: {int(bad.sum())}")
+
+    # yoy_growth_pct is validated against our own recomputation; blanks (first 12 months) stay NULL
+    recomputed = (df.sip_inflow_crore / df.sip_inflow_crore.shift(12) - 1) * 100
+    mism = (recomputed - df.yoy_growth_pct).abs() > 0.05
+    log(f"[{tag}] yoy_growth_pct differs from recomputed by >0.05pp: {int(mism.sum())}")
+
+    f = pd.Series("", index=df.index)
+    med = df.new_sip_accounts_lakh.median()
+    mad = (df.new_sip_accounts_lakh - med).abs().median() * 1.4826
+    f = _flag(f, (df.new_sip_accounts_lakh - med).abs() / mad > 5, "new_sip_accounts_outlier", tag)
+    f = _flag(f, df.sip_aum_lakh_crore.pct_change() > 0.05, "sip_aum_mom_jump_gt_5pct_possible_series_break", tag)
+    f = _flag(f, df.sip_inflow_crore.eq(df.sip_inflow_crore.shift()), "sip_inflow_identical_to_prior_month", tag)
+    f = _flag(f, df.active_sip_accounts_crore.diff() < 0, "active_accounts_decreased", tag)
+    f = _flag(f, mism, "yoy_mismatch", tag)
+    df["anomaly_flag"] = f.str.rstrip(";")
+    log(f"[{tag}] cleaned rows: {len(df)}; rows with any flag: {int((df.anomaly_flag != '').sum())}")
+    df["month_start"] = df["month_start"].dt.strftime("%Y-%m-%d")
+    df[["month", "month_start"] + num + ["anomaly_flag"]].to_csv(OUT / "monthly_sip_inflows_clean.csv", index=False)
+    return df
+
+
+def clean_folio_count() -> pd.DataFrame:
+    tag = "industry_folio_count"
+    df = pd.read_csv(RAW / "industry_folio_count.csv", dtype=str).apply(lambda c: c.str.strip())
+    log(f"[{tag}] source rows: {len(df)}")
+    df["month_start"] = _month_start(df["month"])
+    log(f"[{tag}] unparseable month dropped: {int(df.month_start.isna().sum())}")
+    df = df[df.month_start.notna()]
+    num = ["total_folios_crore", "equity_folios_crore", "debt_folios_crore", "hybrid_folios_crore", "others_folios_crore"]
+    _to_num(df, num, tag)
+    before = len(df)
+    df = df.sort_values("month_start").drop_duplicates("month", keep="last").reset_index(drop=True)
+    log(f"[{tag}] duplicate months removed: {before - len(df)}")
+    log(f"[{tag}] non-positive values: {int((df[num] <= 0).any(axis=1).sum())}")
+    f = pd.Series("", index=df.index)
+    diff = (df[num[1:]].sum(axis=1) - df.total_folios_crore).abs()
+    f = _flag(f, diff > 0.05, "category_sum_differs_from_total", tag)
+    f = _flag(f, df.total_folios_crore.diff() < 0, "total_folios_decreased", tag)
+    gap = df.month_start.diff().dt.days
+    log(f"[{tag}] snapshots are irregular (not monthly): gaps in months = "
+        f"{sorted(set((gap.dropna() / 30.4).round().astype(int)))} (kept as-is, no interpolation)")
+    df["anomaly_flag"] = f.str.rstrip(";")
+    log(f"[{tag}] cleaned rows: {len(df)}; max |category sum - total|: {diff.max():.3f} (rounding)")
+    df["month_start"] = df["month_start"].dt.strftime("%Y-%m-%d")
+    df[["month", "month_start"] + num + ["anomaly_flag"]].to_csv(OUT / "industry_folio_count_clean.csv", index=False)
+    return df
+
+
+def clean_aum_by_fund_house(perf: pd.DataFrame) -> pd.DataFrame:
+    tag = "aum_by_fund_house"
+    df = pd.read_csv(RAW / "aum_by_fund_house.csv", dtype=str).apply(lambda c: c.str.strip())
+    log(f"[{tag}] source rows: {len(df)}")
+    df["date"] = parse_dates(df["date"])
+    log(f"[{tag}] unparseable dates dropped: {int(df.date.isna().sum())}")
+    df = df[df.date.notna()].copy()
+    num = ["aum_lakh_crore", "aum_crore", "num_schemes"]
+    _to_num(df, num, tag)
+    before = len(df)
+    df = df.sort_values(["fund_house", "date"]).drop_duplicates(["date", "fund_house"], keep="last")
+    log(f"[{tag}] duplicate (date, fund_house) removed: {before - len(df)}")
+    log(f"[{tag}] non-positive AUM: {int((df[num] <= 0).any(axis=1).sum())}")
+    unit = (df.aum_lakh_crore * 1e5 - df.aum_crore).abs() > 1
+    log(f"[{tag}] aum_crore != aum_lakh_crore * 1e5: {int(unit.sum())}")
+    unknown = ~df.fund_house.isin(perf.fund_house.unique())
+    log(f"[{tag}] fund_house not in scheme_performance: {int(unknown.sum())}")
+    df = df.sort_values(["date", "fund_house"]).reset_index(drop=True)
+    f = pd.Series("", index=df.index)
+    # AUM unchanged vs the previous snapshot of the same house (possible stale value)
+    same = df.groupby("fund_house").aum_crore.diff() == 0
+    f = _flag(f, same, "aum_unchanged_vs_prior_snapshot_possible_stale", tag)
+    f = _flag(f, unit, "unit_mismatch", tag)
+    df["anomaly_flag"] = f.str.rstrip(";")
+    df["num_schemes"] = df["num_schemes"].astype(int)
+    df["aum_crore"] = df["aum_crore"].astype(int)
+    log(f"[{tag}] cleaned rows: {len(df)}; snapshots: {df.date.nunique()}; fund houses: {df.fund_house.nunique()}")
+    df["date"] = df["date"].dt.strftime("%Y-%m-%d")
+    df[["date", "fund_house", "aum_lakh_crore", "aum_crore", "num_schemes", "anomaly_flag"]].to_csv(
+        OUT / "aum_by_fund_house_clean.csv", index=False)
+    return df
+
+
 if __name__ == "__main__":
     nav_df = clean_nav()
     clean_transactions(nav_df)
-    clean_performance(nav_df)
+    perf_df = clean_performance(nav_df)
+    clean_sip_inflows()
+    clean_folio_count()
+    clean_aum_by_fund_house(perf_df)
     (OUT / "cleaning_log.txt").write_text("\n".join(LOG) + "\n")
     print("done", file=sys.stderr)

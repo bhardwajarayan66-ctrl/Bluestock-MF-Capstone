@@ -32,9 +32,13 @@ def date_key(s: pd.Series) -> pd.Series:
     return s.dt.strftime("%Y%m%d").astype(int)
 
 
+sip = pd.read_csv(PROC / "monthly_sip_inflows_clean.csv", keep_default_na=False, parse_dates=["month_start"])
+folio = pd.read_csv(PROC / "industry_folio_count_clean.csv", keep_default_na=False, parse_dates=["month_start"])
+aum = pd.read_csv(PROC / "aum_by_fund_house_clean.csv", keep_default_na=False, parse_dates=["date"])
+
 # 2. dim_date: continuous calendar covering every fact date
-lo = min(nav["date"].min(), txn["transaction_date"].min())
-hi = max(nav["date"].max(), txn["transaction_date"].max())
+all_dates = pd.concat([nav["date"], txn["transaction_date"], sip["month_start"], folio["month_start"], aum["date"]])
+lo, hi = all_dates.min(), all_dates.max()
 d = pd.DataFrame({"date": pd.date_range(lo, hi, freq="D")})
 d["date_key"] = date_key(d["date"])
 d["year"] = d["date"].dt.year
@@ -58,8 +62,7 @@ perf = perf.replace({"anomaly_flag": {"": ""}})
 fund = perf[["amfi_code", "scheme_name", "fund_house", "category", "plan", "risk_grade"]]
 f_perf = perf[["amfi_code", "return_1yr_pct", "return_3yr_pct", "return_5yr_pct", "benchmark_3yr_pct", "alpha",
                "beta", "sharpe_ratio", "sortino_ratio", "std_dev_ann_pct", "max_drawdown_pct",
-               "expense_ratio_pct", "morningstar_rating", "anomaly_flag"]]
-f_aum = perf[["amfi_code", "aum_crore"]]
+               "aum_crore", "expense_ratio_pct", "morningstar_rating", "anomaly_flag"]]
 
 # 4. facts
 f_nav = nav.assign(date_key=date_key(nav["date"]))[["amfi_code", "date_key", "nav", "is_filled"]]
@@ -67,10 +70,20 @@ f_txn = txn.assign(date_key=date_key(txn["transaction_date"]))[
     ["txn_id", "investor_id", "date_key", "amfi_code", "transaction_type", "amount_inr", "state", "city",
      "city_tier", "age_group", "gender", "annual_income_lakh", "payment_mode", "kyc_status"]]
 
+f_aum = aum.assign(date_key=date_key(aum["date"]))[
+    ["fund_house", "date_key", "aum_lakh_crore", "aum_crore", "num_schemes", "anomaly_flag"]]
+f_sip = sip.assign(month_start_key=date_key(sip["month_start"]), yoy_growth_pct=pd.to_numeric(sip["yoy_growth_pct"], errors="coerce"))[
+    ["month_start_key", "sip_inflow_crore", "active_sip_accounts_crore", "new_sip_accounts_lakh",
+     "sip_aum_lakh_crore", "yoy_growth_pct", "anomaly_flag"]]
+f_folio = folio.assign(month_start_key=date_key(folio["month_start"]))[
+    ["month_start_key", "total_folios_crore", "equity_folios_crore", "debt_folios_crore",
+     "hybrid_folios_crore", "others_folios_crore", "anomaly_flag"]]
+
 loaded = {}
 with engine.begin() as conn:
     for name, frame in [("dim_date", d), ("dim_fund", fund), ("fact_nav", f_nav), ("fact_transactions", f_txn),
-                        ("fact_performance", f_perf), ("fact_aum", f_aum)]:
+                        ("fact_performance", f_perf), ("fact_aum", f_aum),
+                        ("fact_sip_inflows", f_sip), ("fact_folio_count", f_folio)]:
         frame.to_sql(name, conn, if_exists="append", index=False, chunksize=5000)
         loaded[name] = len(frame)
 
@@ -95,6 +108,12 @@ with engine.connect() as conn:
     ok &= conn.execute(text("SELECT COUNT(*) FROM fact_transactions")).scalar() == raw_txn
     ok &= conn.execute(text("SELECT COUNT(*) FROM fact_performance")).scalar() == src_perf
     print(f"raw CSV rows: nav {raw_nav} (db is_filled=0: {orig}), transactions {raw_txn}, performance {src_perf}")
+    for tbl, src in [("fact_aum", "aum_by_fund_house"), ("fact_sip_inflows", "monthly_sip_inflows"),
+                     ("fact_folio_count", "industry_folio_count")]:
+        raw_n = sum(1 for _ in open(ROOT / f"data/raw/{src}.csv")) - 1
+        db_n = conn.execute(text(f"SELECT COUNT(*) FROM {tbl}")).scalar()
+        ok &= raw_n == db_n
+        print(f"raw {src}: {raw_n} rows -> {tbl}: {db_n}")
     fk = conn.execute(text("PRAGMA foreign_key_check")).fetchall()
     print("foreign_key_check violations:", len(fk))
     ok &= len(fk) == 0
