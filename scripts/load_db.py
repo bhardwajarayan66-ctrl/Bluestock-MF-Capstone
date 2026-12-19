@@ -61,6 +61,7 @@ perf = pd.read_csv(PROC / "scheme_performance_clean.csv", keep_default_na=False)
 master = pd.read_csv(PROC / "fund_master_clean.csv", keep_default_na=False)
 master["benchmark_index_name"] = master["benchmark_index_name"].replace("", None)
 hold = pd.read_csv(PROC / "portfolio_holdings_clean.csv", keep_default_na=False, parse_dates=["portfolio_date"])
+cat = pd.read_csv(PROC / "category_inflows_clean.csv", keep_default_na=False, parse_dates=["month_start"])
 bench = pd.read_csv(PROC / "benchmark_indices_clean.csv", keep_default_na=False, parse_dates=["date"])
 
 dim_benchmark = pd.DataFrame({"index_name": sorted(bench["index_name"].unique())})
@@ -73,6 +74,7 @@ f_perf = perf[["amfi_code", "return_1yr_pct", "return_3yr_pct", "return_5yr_pct"
                "aum_crore", "expense_ratio_pct", "morningstar_rating", "anomaly_flag"]]
 f_hold = hold.assign(date_key=date_key(hold["portfolio_date"]))[
     ["amfi_code", "stock_symbol", "date_key", "weight_pct", "market_value_cr", "current_price_inr", "anomaly_flag"]]
+f_cat = cat.assign(month_start_key=date_key(cat["month_start"]))[["month_start_key", "category", "net_inflow_crore", "anomaly_flag"]]
 f_bench = bench.assign(date_key=date_key(bench["date"]))[["index_name", "date_key", "close_value", "anomaly_flag"]]
 # 4. facts
 f_nav = nav.assign(date_key=date_key(nav["date"]))[["amfi_code", "date_key", "nav", "is_filled"]]
@@ -93,7 +95,8 @@ with engine.begin() as conn:
     for name, frame in [("dim_date", d), ("dim_benchmark", dim_benchmark), ("dim_stock", dim_stock), ("dim_fund", fund), ("fact_nav", f_nav), ("fact_transactions", f_txn),
                         ("fact_performance", f_perf), ("fact_aum", f_aum),
                         ("fact_sip_inflows", f_sip), ("fact_folio_count", f_folio),
-                        ("fact_holdings", f_hold), ("fact_benchmark_index", f_bench)]:
+                        ("fact_holdings", f_hold), ("fact_benchmark_index", f_bench),
+                        ("fact_category_inflows", f_cat)]:
         frame.to_sql(name, conn, if_exists="append", index=False, chunksize=5000)
         loaded[name] = len(frame)
 
@@ -120,7 +123,8 @@ with engine.connect() as conn:
     print(f"raw CSV rows: nav {raw_nav} (db is_filled=0: {orig}), transactions {raw_txn}, performance {src_perf}")
     for tbl, src in [("fact_aum", "aum_by_fund_house"), ("fact_sip_inflows", "monthly_sip_inflows"),
                      ("fact_folio_count", "industry_folio_count"), ("fact_holdings", "portfolio_holdings"),
-                     ("fact_benchmark_index", "benchmark_indices"), ("dim_fund", "fund_master")]:
+                     ("fact_benchmark_index", "benchmark_indices"), ("dim_fund", "fund_master"),
+                     ("fact_category_inflows", "category_inflows")]:
         raw_n = sum(1 for _ in open(ROOT / f"data/raw/{src}.csv")) - 1
         db_n = conn.execute(text(f"SELECT COUNT(*) FROM {tbl}")).scalar()
         ok &= raw_n == db_n

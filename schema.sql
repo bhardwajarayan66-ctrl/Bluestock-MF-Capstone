@@ -4,6 +4,7 @@
 
 PRAGMA foreign_keys = ON;
 
+DROP TABLE IF EXISTS fact_category_inflows;
 DROP TABLE IF EXISTS fact_benchmark_index;
 DROP TABLE IF EXISTS fact_holdings;
 DROP TABLE IF EXISTS fact_folio_count;
@@ -192,4 +193,16 @@ CREATE TABLE fact_benchmark_index (
     PRIMARY KEY (index_name, date_key),
     FOREIGN KEY (index_name) REFERENCES dim_benchmark (index_name),
     FOREIGN KEY (date_key)   REFERENCES dim_date (date_key)
+);
+
+-- Monthly net inflow by scheme category, industry-wide (source: category_inflows.csv; Apr 2024 - Mar 2025).
+-- category labels are kept as given; they do not map 1:1 to dim_fund.sub_category
+-- (Hybrid, Sectoral/Thematic and Value/Contra have no scheme in dim_fund), so there is no FK.
+CREATE TABLE fact_category_inflows (
+    month_start_key   INTEGER NOT NULL,
+    category          TEXT    NOT NULL,
+    net_inflow_crore  REAL    NOT NULL,          -- INR crore; negative would mean net outflow
+    anomaly_flag      TEXT    NOT NULL DEFAULT '',
+    PRIMARY KEY (month_start_key, category),
+    FOREIGN KEY (month_start_key) REFERENCES dim_date (date_key)
 );

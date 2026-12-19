@@ -132,3 +132,12 @@
 [benchmark_indices] flag daily_move_gt_8pct: 0
 [benchmark_indices] flag weekend_date: 0
 [benchmark_indices] cleaned rows: 8050 (trading days only; not forward-filled)
+[category_inflows] source rows: 144
+[category_inflows] unparseable month dropped: 0
+[category_inflows] net_inflow_crore: non-numeric -> NaN (excluding blanks): 0
+[category_inflows] null / duplicate (month, category) removed: 0
+[category_inflows] grid: 12 months x 12 categories = 144; rows present 144 (complete); period 2024-04 to 2025-03
+[category_inflows] flag outlier_vs_category_median: 0
+[category_inflows] flag net_outflow: 0
+[category_inflows] categories not in fund master sub_category (labels kept as given, no mapping): ['Hybrid', 'Sectoral/Thematic', 'Value/Contra']; master sub_categories absent here: ['Index', 'Index/ETF', 'Value']
+[category_inflows] cleaned rows: 144; rows with any flag: 0

@@ -3,7 +3,7 @@
 Database: `bluestock_mf.db` (SQLite star schema, DDL in `schema.sql`).
 Cleaning logic: `scripts/clean_data.py` · Load logic: `scripts/load_db.py` · Cleaning counts: `data/processed/cleaning_log.txt`.
 
-**Scope note:** this version covers 9 of the 10 source files (`01_fund_master`, `02_nav_history`, `03_aum_by_fund_house`, `04_monthly_sip_inflows`, `06_industry_folio_count`, `07_scheme_performance`, `08_investor_transactions`, `09_portfolio_holdings`, `10_benchmark_indices`). File `05` has not been received yet. Files uploaded twice (03, 04, 06, 09) were byte-identical and loaded once.
+**Scope note:** this version covers all 10 source files (`01_fund_master` … `10_benchmark_indices`). Files uploaded more than once (02, 03, 04, 06, 09) were byte-identical and loaded once.
 
 ## Source → processed → table map
 
@@ -16,6 +16,7 @@ Cleaning logic: `scripts/clean_data.py` · Load logic: `scripts/load_db.py` · C
 | `portfolio_holdings.csv` (322 rows) | `portfolio_holdings_clean.csv` (322 rows) | `dim_stock`, `fact_holdings` |
 | `benchmark_indices.csv` (8,050 rows) | `benchmark_indices_clean.csv` (8,050 rows) | `dim_benchmark`, `fact_benchmark_index` |
 | `aum_by_fund_house.csv` (90 rows) | `aum_by_fund_house_clean.csv` (90 rows) | `fact_aum` |
+| `category_inflows.csv` (144 rows) | `category_inflows_clean.csv` (144 rows) | `fact_category_inflows` |
 | `monthly_sip_inflows.csv` (48 rows) | `monthly_sip_inflows_clean.csv` (48 rows) | `fact_sip_inflows` |
 | `industry_folio_count.csv` (21 rows) | `industry_folio_count_clean.csv` (21 rows) | `fact_folio_count` |
 
@@ -32,6 +33,7 @@ Cleaning logic: `scripts/clean_data.py` · Load logic: `scripts/load_db.py` · C
 | Portfolio holdings | Numeric > 0; no duplicate (fund, stock, date); funds exist in master; weights sum to ~100 per fund; one name/sector per symbol | 0 invalid rows; weights 99.98–100.02; 6 debt funds have no holdings (expected) |
 | Benchmark indices | Sort by index and date; close > 0; no duplicate (index, date); dates compared with the NAV trading-day calendar; daily move > 8% flagged | 0 invalid; all 7 indices have exactly the 1,150 NAV trading days. Not forward-filled |
 | AUM by fund house | Numeric/date validation; no duplicate (date, fund house); `aum_crore` = `aum_lakh_crore` × 100,000; fund houses must exist in the scheme file | 0 violations; the second upload of this file was byte-identical and ignored |
+| Category inflows | `month` → first-of-month date; numeric; no duplicate (month, category); grid completeness; outliers vs each category's median (modified z > 3.5); negatives flagged as net outflow, not rejected | 0 violations; complete 12 × 12 grid; 0 outliers, 0 outflows |
 | SIP inflows | `month` → first-of-month date; numeric and > 0; `yoy_growth_pct` recomputed from `sip_inflow_crore` and compared | 0 mismatches; 7 rows flagged (see below) |
 | Folio count | `month` → first-of-month date; numeric and > 0; category folios must sum to the total (±0.05) | 0 violations; snapshots are irregular, not interpolated |
 
@@ -202,6 +204,16 @@ Source: `aum_by_fund_house.csv`. 10 fund houses × 9 irregular snapshot dates (2
 | `num_schemes` | INTEGER | Number of schemes the house runs (identical at every date in the source) |
 | `anomaly_flag` | TEXT | Data-quality flags; empty = none |
 
+## fact_category_inflows — net inflow by category (grain: month × category)
+Source: `category_inflows.csv`, April 2024 – March 2025 (FY2024-25), 12 categories.
+
+| Column | Type | Definition |
+|---|---|---|
+| `month_start_key` (PK, FK → dim_date) | INTEGER | First day of the month, `yyyymmdd` |
+| `category` (PK) | TEXT | Category label as given: Large Cap, Mid Cap, Small Cap, Flexi Cap, Large & Mid Cap, ELSS, Value/Contra, Sectoral/Thematic, Liquid, Short Duration, Gilt, Hybrid |
+| `net_inflow_crore` | REAL | Industry net inflow into the category in the month, INR crore (purchases less redemptions); negative would mean net outflow |
+| `anomaly_flag` | TEXT | Data-quality flags; empty = none |
+
 ## fact_sip_inflows — industry SIP statistics (grain: month)
 Source: `monthly_sip_inflows.csv`, 2022-01 … 2025-12.
 
@@ -230,6 +242,7 @@ Source: `industry_folio_count.csv`, 21 snapshots 2022-01 … 2025-12 (gaps of 1�
 - Transaction history (to 2025-05-30) is shorter than NAV history (to 2026-05-29); SIP year-over-year growth (Q3) compares January–May 2025 with January–May 2024 only.
 - Index series are a different type (price/TRI) from NAV and are not forward-filled; join to `fact_nav` on trading days (`is_filled = 0`) to compare like with like.
 - Three schemes have a benchmark with no matching series, so benchmark-relative analysis (e.g. NAV vs benchmark) covers 37 of 40 schemes.
+- `fact_category_inflows` labels do not match `dim_fund.sub_category` exactly: Hybrid, Sectoral/Thematic and Value/Contra have no scheme in the fund master (which uses "Value" and also has Index and Index/ETF). It covers FY2024-25 only and is industry-wide, so it should not be joined to scheme-level flows without a deliberate mapping.
 - Folio snapshots are irregular, so month-over-month folio growth is not comparable across gaps.
 - Industry SIP figures (`fact_sip_inflows`) cover the whole market, while `fact_transactions` is a sample of 5,000 investors; their SIP growth rates are not expected to match.
 - Transaction `amount_inr` for SIP/Lumpsum divided by NAV gives only an estimate of units (Q10); no unit counts are in the source.

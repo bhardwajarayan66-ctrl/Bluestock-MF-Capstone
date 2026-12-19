@@ -442,6 +442,38 @@ def clean_benchmark_indices(nav: pd.DataFrame, master: pd.DataFrame) -> pd.DataF
     return df
 
 
+# ------------------------------------------------- Category inflows
+def clean_category_inflows(master: pd.DataFrame) -> pd.DataFrame:
+    tag = "category_inflows"
+    df = pd.read_csv(RAW / "category_inflows.csv", dtype=str).apply(lambda c: c.str.strip())
+    log(f"[{tag}] source rows: {len(df)}")
+    df["month_start"] = _month_start(df["month"])
+    log(f"[{tag}] unparseable month dropped: {int(df.month_start.isna().sum())}")
+    df = df[df.month_start.notna()].copy()
+    _to_num(df, ["net_inflow_crore"], tag)
+    before = len(df)
+    df = df.dropna(subset=["net_inflow_crore"])
+    df = df.sort_values(["month_start", "category"]).drop_duplicates(["month", "category"], keep="last").reset_index(drop=True)
+    log(f"[{tag}] null / duplicate (month, category) removed: {before - len(df)}")
+    months, cats = df.month.nunique(), df.category.nunique()
+    log(f"[{tag}] grid: {months} months x {cats} categories = {months * cats}; rows present {len(df)} "
+        f"({'complete' if months * cats == len(df) else 'INCOMPLETE'}); period {df.month.min()} to {df.month.max()}")
+    # net inflow may legitimately be negative (net outflow), so only outliers are flagged
+    f = pd.Series("", index=df.index)
+    g = df.groupby("category").net_inflow_crore
+    mad = g.transform(lambda x: (x - x.median()).abs().median() * 1.4826)
+    f = _flag(f, (df.net_inflow_crore - g.transform("median")).abs() / mad > 3.5, "outlier_vs_category_median", tag)
+    f = _flag(f, df.net_inflow_crore < 0, "net_outflow", tag)
+    sub = set(master.sub_category)
+    log(f"[{tag}] categories not in fund master sub_category (labels kept as given, no mapping): "
+        f"{sorted(set(df.category) - sub)}; master sub_categories absent here: {sorted(sub - set(df.category))}")
+    df["anomaly_flag"] = f.str.rstrip(";")
+    df["month_start"] = df["month_start"].dt.strftime("%Y-%m-%d")
+    log(f"[{tag}] cleaned rows: {len(df)}; rows with any flag: {int((df.anomaly_flag != '').sum())}")
+    df[["month", "month_start", "category", "net_inflow_crore", "anomaly_flag"]].to_csv(OUT / "category_inflows_clean.csv", index=False)
+    return df
+
+
 if __name__ == "__main__":
     nav_df = clean_nav()
     clean_transactions(nav_df)
@@ -452,5 +484,6 @@ if __name__ == "__main__":
     master_df = clean_fund_master(nav_df, perf_df)
     clean_portfolio_holdings(master_df)
     clean_benchmark_indices(nav_df, master_df)
+    clean_category_inflows(master_df)
     (OUT / "cleaning_log.txt").write_text("\n".join(LOG) + "\n")
     print("done", file=sys.stderr)
