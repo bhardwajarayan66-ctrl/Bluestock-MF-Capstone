@@ -81,3 +81,54 @@
 [aum_by_fund_house] flag aum_unchanged_vs_prior_snapshot_possible_stale: 1
 [aum_by_fund_house] flag unit_mismatch: 0
 [aum_by_fund_house] cleaned rows: 90; snapshots: 9; fund houses: 10
+[fund_master] source rows: 40
+[fund_master] invalid/duplicate amfi_code removed: 0
+[fund_master] unparseable launch_date: 0
+[fund_master] expense_ratio_pct: non-numeric -> NaN (excluding blanks): 0
+[fund_master] exit_load_pct: non-numeric -> NaN (excluding blanks): 0
+[fund_master] min_sip_amount: non-numeric -> NaN (excluding blanks): 0
+[fund_master] min_lumpsum_amount: non-numeric -> NaN (excluding blanks): 0
+[fund_master] expense_ratio_pct outside 0.1-2.5: 0
+[fund_master] negative exit_load / min amounts: 0
+[fund_master] plan outside Regular/Direct: 0
+[fund_master] amfi_code not in NAV universe: 0; NAV codes missing from master: 0
+[fund_master] cross-check vs scheme_performance scheme_name: mismatches 0
+[fund_master] cross-check vs scheme_performance fund_house: mismatches 0
+[fund_master] cross-check vs scheme_performance plan: mismatches 0
+[fund_master] cross-check vs scheme_performance sub_category: mismatches 0
+[fund_master] cross-check vs scheme_performance risk_category: mismatches 0
+[fund_master] cross-check vs scheme_performance expense_ratio_pct: mismatches 0
+[fund_master] flag benchmark_has_no_index_series: 3
+[fund_master] benchmarks without a series in benchmark_indices (left NULL, not approximated): ['CRISIL Short Term Bond Index', 'NIFTY Large Midcap 250 TRI', 'NIFTY Midcap 50 TRI']
+[fund_master] cleaned rows: 40
+[portfolio_holdings] source rows: 322
+[portfolio_holdings] unparseable portfolio_date: 0
+[portfolio_holdings] weight_pct: non-numeric -> NaN (excluding blanks): 0
+[portfolio_holdings] market_value_cr: non-numeric -> NaN (excluding blanks): 0
+[portfolio_holdings] current_price_inr: non-numeric -> NaN (excluding blanks): 0
+[portfolio_holdings] invalid / non-positive / duplicate rows removed: 0
+[portfolio_holdings] amfi_code not in fund master: 0
+[portfolio_holdings] funds covered: 34 of 40; funds with no holdings: [100025, 101208, 118636, 119120, 120507, 120844] (all Debt funds: True)
+[portfolio_holdings] weight sum per fund: min 99.98, max 100.02; funds outside 99.9-100.1: 0
+[portfolio_holdings] symbols with >1 name or sector: 0
+[portfolio_holdings] same stock, different prices across funds on the same date: max/min price ratio per stock ranges 2.2x to 30.9x (current_price_inr is not reliable as a per-stock price)
+[portfolio_holdings] implied fund value (market_value_cr / weight) varies within funds: median CV 0.74; corr(weight, market_value) = 0.05
+[portfolio_holdings] flag single_stock_weight_gt_10pct: 149
+[portfolio_holdings] flag price_gt_2x_from_stock_median: 92
+[portfolio_holdings] cleaned rows: 322; rows with any flag: 195
+[benchmark_indices] source rows: 8050
+[benchmark_indices] unparseable dates dropped: 0
+[benchmark_indices] close_value: non-numeric -> NaN (excluding blanks): 0
+[benchmark_indices] null / non-positive close removed: 0
+[benchmark_indices] duplicate (index_name, date) removed: 0
+[benchmark_indices] BSE_SMALLCAP: rows 1150, dates missing vs NAV calendar 0, extra dates 0
+[benchmark_indices] CRISIL_GILT: rows 1150, dates missing vs NAV calendar 0, extra dates 0
+[benchmark_indices] CRISIL_LIQUID: rows 1150, dates missing vs NAV calendar 0, extra dates 0
+[benchmark_indices] NIFTY100: rows 1150, dates missing vs NAV calendar 0, extra dates 0
+[benchmark_indices] NIFTY50: rows 1150, dates missing vs NAV calendar 0, extra dates 0
+[benchmark_indices] NIFTY500: rows 1150, dates missing vs NAV calendar 0, extra dates 0
+[benchmark_indices] NIFTY_MIDCAP150: rows 1150, dates missing vs NAV calendar 0, extra dates 0
+[benchmark_indices] index names used by fund master but absent here: []
+[benchmark_indices] flag daily_move_gt_8pct: 0
+[benchmark_indices] flag weekend_date: 0
+[benchmark_indices] cleaned rows: 8050 (trading days only; not forward-filled)

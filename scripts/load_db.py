@@ -37,7 +37,7 @@ folio = pd.read_csv(PROC / "industry_folio_count_clean.csv", keep_default_na=Fal
 aum = pd.read_csv(PROC / "aum_by_fund_house_clean.csv", keep_default_na=False, parse_dates=["date"])
 
 # 2. dim_date: continuous calendar covering every fact date
-all_dates = pd.concat([nav["date"], txn["transaction_date"], sip["month_start"], folio["month_start"], aum["date"]])
+all_dates = pd.concat([nav["date"], txn["transaction_date"], sip["month_start"], folio["month_start"], aum["date"]])  # holdings/benchmark dates fall inside this range
 lo, hi = all_dates.min(), all_dates.max()
 d = pd.DataFrame({"date": pd.date_range(lo, hi, freq="D")})
 d["date_key"] = date_key(d["date"])
@@ -56,20 +56,29 @@ d["date"] = d["date"].dt.strftime("%Y-%m-%d")
 d = d[["date_key", "date", "year", "quarter", "month", "month_name", "year_month",
        "day", "day_of_week", "day_name", "is_weekend", "fiscal_year"]]
 
-# 3. dim_fund / fact_performance / fact_aum from the scheme file
+# 3. dimensions and scheme facts
 perf = pd.read_csv(PROC / "scheme_performance_clean.csv", keep_default_na=False)
-perf = perf.replace({"anomaly_flag": {"": ""}})
-fund = perf[["amfi_code", "scheme_name", "fund_house", "category", "plan", "risk_grade"]]
+master = pd.read_csv(PROC / "fund_master_clean.csv", keep_default_na=False)
+master["benchmark_index_name"] = master["benchmark_index_name"].replace("", None)
+hold = pd.read_csv(PROC / "portfolio_holdings_clean.csv", keep_default_na=False, parse_dates=["portfolio_date"])
+bench = pd.read_csv(PROC / "benchmark_indices_clean.csv", keep_default_na=False, parse_dates=["date"])
+
+dim_benchmark = pd.DataFrame({"index_name": sorted(bench["index_name"].unique())})
+dim_stock = hold[["stock_symbol", "stock_name", "sector"]].drop_duplicates("stock_symbol").sort_values("stock_symbol")
+fund = master[["amfi_code", "scheme_name", "fund_house", "category", "sub_category", "plan", "launch_date", "benchmark",
+               "benchmark_index_name", "exit_load_pct", "min_sip_amount", "min_lumpsum_amount", "fund_manager",
+               "risk_category", "sebi_category_code"]]
 f_perf = perf[["amfi_code", "return_1yr_pct", "return_3yr_pct", "return_5yr_pct", "benchmark_3yr_pct", "alpha",
                "beta", "sharpe_ratio", "sortino_ratio", "std_dev_ann_pct", "max_drawdown_pct",
                "aum_crore", "expense_ratio_pct", "morningstar_rating", "anomaly_flag"]]
-
+f_hold = hold.assign(date_key=date_key(hold["portfolio_date"]))[
+    ["amfi_code", "stock_symbol", "date_key", "weight_pct", "market_value_cr", "current_price_inr", "anomaly_flag"]]
+f_bench = bench.assign(date_key=date_key(bench["date"]))[["index_name", "date_key", "close_value", "anomaly_flag"]]
 # 4. facts
 f_nav = nav.assign(date_key=date_key(nav["date"]))[["amfi_code", "date_key", "nav", "is_filled"]]
 f_txn = txn.assign(date_key=date_key(txn["transaction_date"]))[
     ["txn_id", "investor_id", "date_key", "amfi_code", "transaction_type", "amount_inr", "state", "city",
      "city_tier", "age_group", "gender", "annual_income_lakh", "payment_mode", "kyc_status"]]
-
 f_aum = aum.assign(date_key=date_key(aum["date"]))[
     ["fund_house", "date_key", "aum_lakh_crore", "aum_crore", "num_schemes", "anomaly_flag"]]
 f_sip = sip.assign(month_start_key=date_key(sip["month_start"]), yoy_growth_pct=pd.to_numeric(sip["yoy_growth_pct"], errors="coerce"))[
@@ -81,9 +90,10 @@ f_folio = folio.assign(month_start_key=date_key(folio["month_start"]))[
 
 loaded = {}
 with engine.begin() as conn:
-    for name, frame in [("dim_date", d), ("dim_fund", fund), ("fact_nav", f_nav), ("fact_transactions", f_txn),
+    for name, frame in [("dim_date", d), ("dim_benchmark", dim_benchmark), ("dim_stock", dim_stock), ("dim_fund", fund), ("fact_nav", f_nav), ("fact_transactions", f_txn),
                         ("fact_performance", f_perf), ("fact_aum", f_aum),
-                        ("fact_sip_inflows", f_sip), ("fact_folio_count", f_folio)]:
+                        ("fact_sip_inflows", f_sip), ("fact_folio_count", f_folio),
+                        ("fact_holdings", f_hold), ("fact_benchmark_index", f_bench)]:
         frame.to_sql(name, conn, if_exists="append", index=False, chunksize=5000)
         loaded[name] = len(frame)
 
@@ -109,7 +119,8 @@ with engine.connect() as conn:
     ok &= conn.execute(text("SELECT COUNT(*) FROM fact_performance")).scalar() == src_perf
     print(f"raw CSV rows: nav {raw_nav} (db is_filled=0: {orig}), transactions {raw_txn}, performance {src_perf}")
     for tbl, src in [("fact_aum", "aum_by_fund_house"), ("fact_sip_inflows", "monthly_sip_inflows"),
-                     ("fact_folio_count", "industry_folio_count")]:
+                     ("fact_folio_count", "industry_folio_count"), ("fact_holdings", "portfolio_holdings"),
+                     ("fact_benchmark_index", "benchmark_indices"), ("dim_fund", "fund_master")]:
         raw_n = sum(1 for _ in open(ROOT / f"data/raw/{src}.csv")) - 1
         db_n = conn.execute(text(f"SELECT COUNT(*) FROM {tbl}")).scalar()
         ok &= raw_n == db_n

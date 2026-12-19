@@ -1,7 +1,7 @@
 -- Bluestock MF: analytical queries (SQLite). Each query starts with a "-- Qn:" header.
 
 -- Q1: Top 5 funds by AUM
-SELECT f.scheme_name, f.fund_house, f.category, p.aum_crore
+SELECT f.scheme_name, f.fund_house, f.sub_category, p.aum_crore
 FROM fact_performance p
 JOIN dim_fund f ON f.amfi_code = p.amfi_code
 ORDER BY p.aum_crore DESC

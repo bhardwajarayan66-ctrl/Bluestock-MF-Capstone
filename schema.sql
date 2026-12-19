@@ -4,6 +4,8 @@
 
 PRAGMA foreign_keys = ON;
 
+DROP TABLE IF EXISTS fact_benchmark_index;
+DROP TABLE IF EXISTS fact_holdings;
 DROP TABLE IF EXISTS fact_folio_count;
 DROP TABLE IF EXISTS fact_sip_inflows;
 DROP TABLE IF EXISTS fact_aum;
@@ -12,17 +14,42 @@ DROP TABLE IF EXISTS fact_transactions;
 DROP TABLE IF EXISTS fact_nav;
 DROP TABLE IF EXISTS dim_date;
 DROP TABLE IF EXISTS dim_fund;
+DROP TABLE IF EXISTS dim_stock;
+DROP TABLE IF EXISTS dim_benchmark;
 
 -- ---------------------------------------------------------------- dimensions
 
--- One row per scheme (source: scheme_performance.csv; codes cross-checked against nav_history).
+-- Benchmark index series available in benchmark_indices.csv.
+CREATE TABLE dim_benchmark (
+    index_name     TEXT PRIMARY KEY      -- e.g. NIFTY100, CRISIL_LIQUID
+);
+
+-- Stocks held by the equity schemes (source: portfolio_holdings.csv).
+CREATE TABLE dim_stock (
+    stock_symbol   TEXT PRIMARY KEY,
+    stock_name     TEXT NOT NULL,
+    sector         TEXT NOT NULL
+);
+
+-- One row per scheme (source: fund_master.csv; cross-checked against scheme_performance and nav_history).
+-- Expense ratio is held once, in fact_performance.expense_ratio_pct (identical in both source files).
 CREATE TABLE dim_fund (
-    amfi_code      INTEGER PRIMARY KEY,
-    scheme_name    TEXT NOT NULL,
-    fund_house     TEXT NOT NULL,
-    category       TEXT NOT NULL,
-    plan           TEXT NOT NULL CHECK (plan IN ('Regular', 'Direct')),
-    risk_grade     TEXT NOT NULL
+    amfi_code            INTEGER PRIMARY KEY,
+    scheme_name          TEXT NOT NULL,
+    fund_house           TEXT NOT NULL,
+    category             TEXT NOT NULL CHECK (category IN ('Equity', 'Debt')),   -- asset class
+    sub_category         TEXT NOT NULL,                                          -- Large Cap, Liquid, ...
+    plan                 TEXT NOT NULL CHECK (plan IN ('Regular', 'Direct')),
+    launch_date          TEXT NOT NULL,                                          -- ISO yyyy-mm-dd
+    benchmark            TEXT NOT NULL,                                          -- label as given in the master
+    benchmark_index_name TEXT,                                                   -- NULL when no matching series exists
+    exit_load_pct        REAL NOT NULL CHECK (exit_load_pct >= 0),
+    min_sip_amount       INTEGER NOT NULL CHECK (min_sip_amount > 0),
+    min_lumpsum_amount   INTEGER NOT NULL CHECK (min_lumpsum_amount > 0),
+    fund_manager         TEXT NOT NULL,
+    risk_category        TEXT NOT NULL,                                          -- Low .. Very High
+    sebi_category_code   TEXT NOT NULL,
+    FOREIGN KEY (benchmark_index_name) REFERENCES dim_benchmark (index_name)
 );
 
 -- One row per calendar day (surrogate key = yyyymmdd).
@@ -137,4 +164,32 @@ CREATE TABLE fact_folio_count (
     others_folios_crore   REAL NOT NULL,
     anomaly_flag          TEXT NOT NULL DEFAULT '',
     FOREIGN KEY (month_start_key) REFERENCES dim_date (date_key)
+);
+
+-- Equity portfolio holdings at one reporting date (source: portfolio_holdings.csv).
+-- Debt schemes have no holdings in the source. anomaly_flag lists data-quality reasons.
+CREATE TABLE fact_holdings (
+    amfi_code          INTEGER NOT NULL,
+    stock_symbol       TEXT    NOT NULL,
+    date_key           INTEGER NOT NULL,
+    weight_pct         REAL    NOT NULL CHECK (weight_pct > 0 AND weight_pct <= 100),
+    market_value_cr    REAL    NOT NULL CHECK (market_value_cr > 0),
+    current_price_inr  REAL    NOT NULL CHECK (current_price_inr > 0),
+    anomaly_flag       TEXT    NOT NULL DEFAULT '',
+    PRIMARY KEY (amfi_code, stock_symbol, date_key),
+    FOREIGN KEY (amfi_code)    REFERENCES dim_fund (amfi_code),
+    FOREIGN KEY (stock_symbol) REFERENCES dim_stock (stock_symbol),
+    FOREIGN KEY (date_key)     REFERENCES dim_date (date_key)
+);
+CREATE INDEX idx_holdings_stock ON fact_holdings (stock_symbol);
+
+-- Daily benchmark index closes (source: benchmark_indices.csv). Trading days only (no weekend fill).
+CREATE TABLE fact_benchmark_index (
+    index_name     TEXT    NOT NULL,
+    date_key       INTEGER NOT NULL,
+    close_value    REAL    NOT NULL CHECK (close_value > 0),
+    anomaly_flag   TEXT    NOT NULL DEFAULT '',
+    PRIMARY KEY (index_name, date_key),
+    FOREIGN KEY (index_name) REFERENCES dim_benchmark (index_name),
+    FOREIGN KEY (date_key)   REFERENCES dim_date (date_key)
 );

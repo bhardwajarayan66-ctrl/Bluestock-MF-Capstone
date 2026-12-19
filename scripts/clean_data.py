@@ -311,6 +311,137 @@ def clean_aum_by_fund_house(perf: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
+# ------------------------------------------------------ Fund master
+# Fund-master benchmark label -> index series available in benchmark_indices.csv
+BENCH_MAP = {
+    "NIFTY 50 TRI": "NIFTY50", "NIFTY 100 TRI": "NIFTY100", "NIFTY 500 TRI": "NIFTY500",
+    "NIFTY Midcap 150 TRI": "NIFTY_MIDCAP150", "BSE 250 SmallCap TRI": "BSE_SMALLCAP",
+    "CRISIL Liquid Fund AI Index": "CRISIL_LIQUID", "CRISIL Dynamic Gilt Index": "CRISIL_GILT",
+}
+
+
+def clean_fund_master(nav: pd.DataFrame, perf: pd.DataFrame) -> pd.DataFrame:
+    tag = "fund_master"
+    df = pd.read_csv(RAW / "fund_master.csv", dtype=str).apply(lambda c: c.str.strip())
+    log(f"[{tag}] source rows: {len(df)}")
+    df["amfi_code"] = pd.to_numeric(df["amfi_code"], errors="coerce").astype("Int64")
+    before = len(df)
+    df = df.dropna(subset=["amfi_code"]).drop_duplicates("amfi_code", keep="last")
+    log(f"[{tag}] invalid/duplicate amfi_code removed: {before - len(df)}")
+    df["launch_date"] = parse_dates(df["launch_date"])
+    log(f"[{tag}] unparseable launch_date: {int(df.launch_date.isna().sum())}")
+    num = ["expense_ratio_pct", "exit_load_pct", "min_sip_amount", "min_lumpsum_amount"]
+    _to_num(df, num, tag)
+    log(f"[{tag}] expense_ratio_pct outside 0.1-2.5: {int(((df.expense_ratio_pct < ER_MIN) | (df.expense_ratio_pct > ER_MAX)).sum())}")
+    log(f"[{tag}] negative exit_load / min amounts: {int((df[num[1:]] < 0).any(axis=1).sum())}")
+    log(f"[{tag}] plan outside Regular/Direct: {int((~df.plan.isin(['Regular', 'Direct'])).sum())}")
+    log(f"[{tag}] amfi_code not in NAV universe: {int((~df.amfi_code.isin(nav.amfi_code.unique())).sum())}; "
+        f"NAV codes missing from master: {len(set(nav.amfi_code.unique()) - set(df.amfi_code.astype(int)))}")
+
+    # cross-check against scheme_performance (the same facts appear in both files)
+    j = df.assign(amfi_code=df.amfi_code.astype(int)).merge(perf, on="amfi_code", suffixes=("", "_perf"))
+    for a, b_ in [("scheme_name", "scheme_name_perf"), ("fund_house", "fund_house_perf"), ("plan", "plan_perf"),
+                  ("sub_category", "category_perf"), ("risk_category", "risk_grade")]:
+        log(f"[{tag}] cross-check vs scheme_performance {a}: mismatches {int((j[a] != j[b_]).sum())}")
+    log(f"[{tag}] cross-check vs scheme_performance expense_ratio_pct: mismatches "
+        f"{int(((j.expense_ratio_pct - j.expense_ratio_pct_perf).abs() > 1e-9).sum())}")
+
+    df["benchmark_index_name"] = df["benchmark"].map(BENCH_MAP)
+    f = pd.Series("", index=df.index)
+    f = _flag(f, df.benchmark_index_name.isna(), "benchmark_has_no_index_series", tag)
+    unm = sorted(df.loc[df.benchmark_index_name.isna(), "benchmark"].unique())
+    log(f"[{tag}] benchmarks without a series in benchmark_indices (left NULL, not approximated): {unm}")
+    df["anomaly_flag"] = f.str.rstrip(";")
+    df["amfi_code"] = df["amfi_code"].astype(int)
+    df = df.sort_values("amfi_code").reset_index(drop=True)
+    df["launch_date"] = df["launch_date"].dt.strftime("%Y-%m-%d")
+    cols = ["amfi_code", "scheme_name", "fund_house", "category", "sub_category", "plan", "launch_date", "benchmark",
+            "benchmark_index_name", "exit_load_pct", "min_sip_amount", "min_lumpsum_amount", "fund_manager",
+            "risk_category", "sebi_category_code", "expense_ratio_pct", "anomaly_flag"]
+    log(f"[{tag}] cleaned rows: {len(df)}")
+    df[cols].to_csv(OUT / "fund_master_clean.csv", index=False)
+    return df
+
+
+# ------------------------------------------------- Portfolio holdings
+def clean_portfolio_holdings(master: pd.DataFrame) -> pd.DataFrame:
+    tag = "portfolio_holdings"
+    df = pd.read_csv(RAW / "portfolio_holdings.csv", dtype=str).apply(lambda c: c.str.strip())
+    log(f"[{tag}] source rows: {len(df)}")
+    df["amfi_code"] = pd.to_numeric(df["amfi_code"], errors="coerce").astype("Int64")
+    df["portfolio_date"] = parse_dates(df["portfolio_date"])
+    log(f"[{tag}] unparseable portfolio_date: {int(df.portfolio_date.isna().sum())}")
+    num = ["weight_pct", "market_value_cr", "current_price_inr"]
+    _to_num(df, num, tag)
+    before = len(df)
+    df = df.dropna(subset=["amfi_code", "portfolio_date"] + num)
+    df = df[(df[num] > 0).all(axis=1)].drop_duplicates(["amfi_code", "stock_symbol", "portfolio_date"], keep="last").copy()
+    log(f"[{tag}] invalid / non-positive / duplicate rows removed: {before - len(df)}")
+    orphan = ~df.amfi_code.isin(master.amfi_code.astype(int))
+    log(f"[{tag}] amfi_code not in fund master: {int(orphan.sum())}")
+    log(f"[{tag}] funds covered: {df.amfi_code.nunique()} of {len(master)}; funds with no holdings: "
+        f"{sorted(set(master.amfi_code.astype(int)) - set(df.amfi_code.astype(int)))} "
+        f"(all Debt funds: {bool(master[~master.amfi_code.astype(int).isin(df.amfi_code.astype(int))].category.eq('Debt').all())})")
+    ws = df.groupby("amfi_code").weight_pct.sum()
+    log(f"[{tag}] weight sum per fund: min {ws.min():.2f}, max {ws.max():.2f}; funds outside 99.9-100.1: {int((~ws.between(99.9, 100.1)).sum())}")
+    consistent = (df.groupby("stock_symbol")[["stock_name", "sector"]].nunique() > 1).any(axis=1).sum()
+    log(f"[{tag}] symbols with >1 name or sector: {int(consistent)}")
+
+    spread = df.groupby("stock_symbol").current_price_inr.agg(lambda x: x.max() / x.min())
+    log(f"[{tag}] same stock, different prices across funds on the same date: max/min price ratio per stock ranges "
+        f"{spread.min():.1f}x to {spread.max():.1f}x (current_price_inr is not reliable as a per-stock price)")
+    implied = df.market_value_cr / df.weight_pct * 100
+    log(f"[{tag}] implied fund value (market_value_cr / weight) varies within funds: median CV "
+        f"{(implied.groupby(df.amfi_code).std() / implied.groupby(df.amfi_code).mean()).median():.2f}; "
+        f"corr(weight, market_value) = {df.weight_pct.corr(df.market_value_cr):.2f}")
+
+    f = pd.Series("", index=df.index)
+    f = _flag(f, df.weight_pct > 10, "single_stock_weight_gt_10pct", tag)
+    med = df.groupby("stock_symbol").current_price_inr.transform("median")
+    f = _flag(f, (df.current_price_inr / med > 2) | (df.current_price_inr / med < 0.5), "price_gt_2x_from_stock_median", tag)
+    df["anomaly_flag"] = f.str.rstrip(";")
+    df["amfi_code"] = df["amfi_code"].astype(int)
+    df = df.sort_values(["amfi_code", "weight_pct"], ascending=[True, False]).reset_index(drop=True)
+    df["portfolio_date"] = df["portfolio_date"].dt.strftime("%Y-%m-%d")
+    log(f"[{tag}] cleaned rows: {len(df)}; rows with any flag: {int((df.anomaly_flag != '').sum())}")
+    df[["amfi_code", "portfolio_date", "stock_symbol", "stock_name", "sector"] + num + ["anomaly_flag"]].to_csv(
+        OUT / "portfolio_holdings_clean.csv", index=False)
+    return df
+
+
+# ------------------------------------------------- Benchmark indices
+def clean_benchmark_indices(nav: pd.DataFrame, master: pd.DataFrame) -> pd.DataFrame:
+    tag = "benchmark_indices"
+    df = pd.read_csv(RAW / "benchmark_indices.csv", dtype=str).apply(lambda c: c.str.strip())
+    log(f"[{tag}] source rows: {len(df)}")
+    df["date"] = parse_dates(df["date"])
+    log(f"[{tag}] unparseable dates dropped: {int(df.date.isna().sum())}")
+    df = df.dropna(subset=["date"]).copy()
+    _to_num(df, ["close_value"], tag)
+    before = len(df)
+    df = df.dropna(subset=["close_value"])
+    df = df[df.close_value > 0]
+    log(f"[{tag}] null / non-positive close removed: {before - len(df)}")
+    before = len(df)
+    df = df.sort_values(["index_name", "date"]).drop_duplicates(["index_name", "date"], keep="last").reset_index(drop=True)
+    log(f"[{tag}] duplicate (index_name, date) removed: {before - len(df)}")
+    nav_dates = set(pd.to_datetime(nav.loc[nav["is_filled"] == 0, "date"]).unique())  # original trading days only
+    for ix, g in df.groupby("index_name"):
+        log(f"[{tag}] {ix}: rows {len(g)}, dates missing vs NAV calendar {len(nav_dates - set(g.date))}, "
+            f"extra dates {len(set(g.date) - nav_dates)}")
+    unused = sorted(set(master.benchmark_index_name.dropna()) - set(df.index_name))
+    log(f"[{tag}] index names used by fund master but absent here: {unused}")
+    ret = df.groupby("index_name").close_value.pct_change()
+    f = pd.Series("", index=df.index)
+    f = _flag(f, ret.abs() > 0.08, "daily_move_gt_8pct", tag)
+    f = _flag(f, df.date.dt.dayofweek >= 5, "weekend_date", tag)
+    df["anomaly_flag"] = f.str.rstrip(";")
+    df["date"] = df["date"].dt.strftime("%Y-%m-%d")
+    log(f"[{tag}] cleaned rows: {len(df)} (trading days only; not forward-filled)")
+    df[["index_name", "date", "close_value", "anomaly_flag"]].to_csv(OUT / "benchmark_indices_clean.csv", index=False)
+    return df
+
+
 if __name__ == "__main__":
     nav_df = clean_nav()
     clean_transactions(nav_df)
@@ -318,5 +449,8 @@ if __name__ == "__main__":
     clean_sip_inflows()
     clean_folio_count()
     clean_aum_by_fund_house(perf_df)
+    master_df = clean_fund_master(nav_df, perf_df)
+    clean_portfolio_holdings(master_df)
+    clean_benchmark_indices(nav_df, master_df)
     (OUT / "cleaning_log.txt").write_text("\n".join(LOG) + "\n")
     print("done", file=sys.stderr)
